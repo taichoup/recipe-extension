@@ -7,18 +7,56 @@ A browser extension for turning recipe pages into Obsidian notes and sending rec
 When you open the extension popup on a recipe page, it:
 
 1. Looks for a `schema.org/Recipe` JSON-LD block in the current page.
-2. Extracts the recipe name, ingredients, instructions, and image.
-3. Asks the native host for the current subfolders under `Cuisine` in the Obsidian vault.
-4. Offers two actions:
+2. Extracts name, author, description, dates, times, yield, category, cuisine, keywords, ingredients, and instructions.
+3. Asks the native host for the current subfolders under `Cuisine` in the Obsidian vault, and to normalize ingredient strings against the shared mapping file.
+4. Shows a checkbox list of all available metadata fields (pre-checked) and an ingredient normalization table.
+5. Offers two actions:
    - **Obsidian**: creates a new note through an `obsidian://new` URL.
    - **Bring!**: asks Bring! to generate a recipe deeplink, then opens it so Bring! can import addable ingredients.
 
-The Obsidian note includes:
+## Obsidian Note Format
 
-- YAML frontmatter with the source URL.
-- The recipe image, when one is available.
-- Ingredients as a Markdown list.
-- Instructions as numbered steps.
+The generated note includes:
+
+**YAML frontmatter** with all selected fields:
+
+```yaml
+---
+source: https://...
+name: "Recipe Name"
+author: Chef Name
+description: "..."
+datePublished: 2024-01-01
+created: 2026-07-19
+recipeYield: "4 personnes"
+prepTime: PT20M
+cookTime: PT40M
+totalTime: PT60M
+recipeCategory: Plat principal
+recipeCuisine: Italienne
+keywords: "végétarien, facile"
+recipeIngredient:
+  - "500 g de pâtes"
+  - "2 gousses d'ail"
+ingredients:
+  - ail
+  - pâtes
+---
+```
+
+`recipeIngredient` contains the full original strings from the page (schema.org). `ingredients` contains canonical normalized names, suitable for Obsidian Bases queries like `ingredients CONTAINS "poulet"`.
+
+**Body** with the recipe image (when available), a `### Ingrédients` bullet list, and a `### Préparation` numbered list.
+
+## Ingredient Normalization
+
+The popup shows each raw ingredient string alongside an editable field for its canonical name:
+
+- **Green** (pre-filled): the string is already in `tools/ingredient_mapping.json`.
+- **Yellow** (empty): the string is new — fill it in before importing. Comma-separate compound entries (`sel, poivre`).
+- Strings mapped to `null` in the mapping are non-ingredients (instructions, notes) and are hidden.
+
+When you click **Obsidian**, any newly entered canonical names are saved back to `ingredient_mapping.json` via the native host, so future imports benefit automatically.
 
 ## Why There Is A Native Host
 
@@ -28,27 +66,60 @@ The Bring! recipe deeplink endpoint rejects direct browser-extension requests wi
 extension popup -> native host -> Bring! API -> deeplink -> extension popup
 ```
 
-The native host is a small Python script:
+The native host (`bring_native_host.py`) handles four actions:
 
-- `bring_native_host.py` reads one native-messaging request from stdin.
-- It sends a POST request to `https://api.getbring.com/rest/bringrecipes/deeplink`.
-- It lists Obsidian subfolders under the configured recipe directory.
-- It returns the generated deeplink to the extension.
+| Action | Description |
+|---|---|
+| `bringDeeplink` | POST to Bring! API, return the deeplink |
+| `listObsidianFolders` | List subfolders under `Cuisine` in the vault |
+| `normalizeIngredients` | Look up ingredient strings in `ingredient_mapping.json` |
+| `saveIngredientMappings` | Merge new entries into `ingredient_mapping.json` |
 
 The shell wrapper `bring_native_host.sh` launches the Python script and writes diagnostics to `/tmp/com.manu.bringimport.stderr.log`.
+
+## Backfill Script
+
+`tools/backfill_ingredients.py` retroactively enriches existing recipe notes with the same frontmatter fields the extension now emits. Run it on any recipe folder inside the vault.
+
+```sh
+cd tools
+python3 -m venv .venv && .venv/bin/pip install python-frontmatter requests
+```
+
+**Workflow:**
+
+```sh
+# 1. Extract ingredient strings and fetch metadata (JSON-LD re-fetch where possible)
+.venv/bin/python backfill_ingredients.py --dir "/path/to/vault/Cuisine/Plats" --extract
+
+# 2. Normalize all new strings in ingredient_mapping.json, then:
+
+# 3. Preview what would change
+.venv/bin/python backfill_ingredients.py --dir "..." --dry-run
+
+# 4. Apply (creates a timestamped backup of the folder first)
+.venv/bin/python backfill_ingredients.py --dir "..." --apply
+
+# 5. For files that had no ingredients found, retry with enhanced parsing
+.venv/bin/python backfill_ingredients.py --dir "..." --retry-missing
+```
+
+`ingredient_mapping.json` is shared across all folder runs. It maps raw ingredient strings to canonical names (or `null` for non-ingredients). It lives in `tools/` and is read by both the script and the native host.
 
 ## Files
 
 - `manifest.json`: Chrome/Brave extension manifest (MV3).
 - `manifest.firefox.json`: Firefox extension manifest (MV3, includes gecko extension ID).
 - `popup.html`: popup UI.
-- `popup.js`: recipe extraction, Obsidian note generation, Bring! integration.
-- `bring_native_host.py`: native messaging host that calls Bring!.
+- `popup.js`: recipe extraction, metadata checkboxes, ingredient normalization UI, Obsidian note generation, Bring! integration.
+- `bring_native_host.py`: native messaging host — Bring! API proxy, vault folder listing, ingredient normalization, mapping persistence.
 - `bring_native_host.sh`: executable wrapper used by the browser.
 - `com.manu.bringimport.json`: native host manifest template for Chrome/Brave.
 - `com.manu.bringimport.firefox.json`: native host manifest template for Firefox.
 - `install_native_host.sh`: installs the native host for Chrome/Brave or Firefox.
 - `build.sh`: assembles a `dist/firefox/` folder ready to load in Firefox.
+- `tools/backfill_ingredients.py`: batch frontmatter enrichment script for existing notes.
+- `tools/ingredient_mapping.json`: shared normalization dictionary `{raw string: canonical name | null}`.
 - `icon-chefs-kiss.png`: source icon.
 - `icons/`: resized extension icons.
 
@@ -165,9 +236,9 @@ Also verify:
 - The native host manifest path points to an executable file.
 - You fully quit and reopen the browser after changing native host manifests.
 
-## Obsidian Notes
+## Vault And Folder Settings
 
-The Obsidian action uses an `obsidian://new` URL. The current vault and recipe folder settings are at the top of `popup.js`:
+The current vault and recipe folder settings are at the top of `popup.js`:
 
 ```js
 const VAULT = "Manu's vault";

@@ -15,5 +15,9 @@ cp "$SCRIPT_DIR/com.manu.bringimport.firefox.json" "$OUT/com.manu.bringimport.fi
 # The Firefox manifest lives at root under a different name to avoid conflicts.
 cp "$SCRIPT_DIR/manifest.firefox.json" "$OUT/manifest.json"
 
+XPI="$SCRIPT_DIR/dist/recipe-importer.xpi"
+(cd "$OUT" && zip -r "$XPI" .)
+
 echo "✓ Firefox build ready at dist/firefox/"
-echo "  In Firefox: about:debugging → This Firefox → Load Temporary Add-on → select dist/firefox/manifest.json"
+echo "  Temporary:  about:debugging → This Firefox → Load Temporary Add-on → select dist/firefox/manifest.json"
+echo "  Persistent: drag dist/recipe-importer.xpi into Firefox (requires xpinstall.signatures.required=false in about:config)"
