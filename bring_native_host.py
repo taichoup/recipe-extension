@@ -7,6 +7,11 @@ import sys
 import traceback
 import urllib.request
 
+MAPPING_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "tools", "ingredient_mapping.json",
+)
+
 LOG_PATH = os.environ.get(
     "BRINGIMPORT_LOG_PATH",
     os.path.expanduser("~/Library/Logs/com.manu.bringimport.log"),
@@ -80,6 +85,42 @@ def find_vault_path(vault_name):
     )
 
 
+def load_ingredient_mapping():
+    if not os.path.exists(MAPPING_PATH):
+        return {}
+    with open(MAPPING_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def normalize_ingredients(ingredients):
+    """Look up each ingredient string in ingredient_mapping.json.
+
+    Returns three buckets:
+      found   — {original: canonical}  canonical is a str or list[str]
+      notFound — [original, ...]       not in the mapping at all
+      skipped  — [original, ...]       in the mapping but mapped to null (non-ingredient)
+    """
+    mapping = load_ingredient_mapping()
+    found, not_found, skipped = {}, [], []
+    for s in ingredients:
+        if s not in mapping:
+            not_found.append(s)
+        elif mapping[s] is None:
+            skipped.append(s)
+        else:
+            found[s] = mapping[s]
+    return {"found": found, "notFound": not_found, "skipped": skipped}
+
+
+def save_ingredient_mappings(new_entries):
+    """Merge new_entries into ingredient_mapping.json."""
+    mapping = load_ingredient_mapping()
+    mapping.update(new_entries)
+    os.makedirs(os.path.dirname(MAPPING_PATH), exist_ok=True)
+    with open(MAPPING_PATH, "w", encoding="utf-8") as f:
+        json.dump(mapping, f, ensure_ascii=False, indent=2, sort_keys=True)
+
+
 def list_obsidian_folders(vault_name, base_dir):
     vault_path = find_vault_path(vault_name or DEFAULT_OBSIDIAN_VAULT_NAME)
     folder_path = os.path.join(vault_path, base_dir)
@@ -116,6 +157,14 @@ try:
         )
         log(f"folders: {folders}")
         send_message({"folders": folders})
+    elif action == "normalizeIngredients":
+        result = normalize_ingredients(msg.get("ingredients") or [])
+        log(f"normalizeIngredients: {len(result['found'])} found, {len(result['notFound'])} not found, {len(result['skipped'])} skipped")
+        send_message(result)
+    elif action == "saveIngredientMappings":
+        save_ingredient_mappings(msg.get("mappings") or {})
+        log(f"saveIngredientMappings: {len(msg.get('mappings', {}))} entries saved")
+        send_message({"ok": True})
     else:
         send_message({"error": f"Unknown action: {action}"})
 except Exception as e:
