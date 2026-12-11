@@ -16,6 +16,7 @@ cp "$SCRIPT_DIR/com.manu.bringimport.firefox.json" "$OUT/com.manu.bringimport.fi
 cp "$SCRIPT_DIR/manifest.firefox.json" "$OUT/manifest.json"
 
 XPI="$SCRIPT_DIR/dist/recipe-importer.xpi"
+rm -f "$XPI"
 (cd "$OUT" && zip -r "$XPI" .)
 
 echo "✓ Firefox build ready at dist/firefox/"
